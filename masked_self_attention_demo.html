@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Masked Self-Attention</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0d0d0f;
+  --bg2: #141416;
+  --bg3: #1c1c1f;
+  --bg4: #242428;
+  --border: rgba(255,255,255,0.07);
+  --border2: rgba(255,255,255,0.13);
+  --text: #e8e6e0;
+  --text2: #8a8880;
+  --text3: #4a4845;
+  --accent: #c8f060;
+  --accent2: #a8d040;
+  --purple: #b8a8f8;
+  --purple-bg: rgba(184,168,248,0.1);
+  --amber: #f0c060;
+  --amber-bg: rgba(240,192,96,0.1);
+  --teal: #60d8b8;
+  --teal-bg: rgba(96,216,184,0.1);
+  --coral: #f08070;
+  --coral-bg: rgba(240,128,112,0.1);
+  --mono: 'IBM Plex Mono', monospace;
+  --serif: 'Instrument Serif', serif;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  min-height: 100vh;
+  line-height: 1.5;
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='1'/%3E%3C/svg%3E");
+  opacity: 0.025;
+  pointer-events: none;
+  z-index: 1000;
+}
+
+header {
+  border-bottom: 1px solid var(--border);
+  padding: 24px 40px 20px;
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+}
+
+.title-main {
+  font-family: var(--serif);
+  font-size: 28px;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.title-sub {
+  font-size: 11px;
+  color: var(--text3);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.badge {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text3);
+  letter-spacing: 0.06em;
+  border: 1px solid var(--border);
+  padding: 3px 8px;
+  border-radius: 20px;
+}
+
+main {
+  padding: 28px 40px 48px;
+}
+
+.sentence {
+  font-family: var(--serif);
+  font-size: 18px;
+  color: var(--text);
+  margin-bottom: 20px;
+}
+
+.sentence span.highlight { color: var(--teal); font-style: italic; }
+
+.section-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text3);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.section-label::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+/* Token selector */
+.token-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 24px; }
+
+.token-btn {
+  padding: 6px 12px;
+  border-radius: 5px;
+  border: 1px solid var(--border2);
+  background: var(--bg3);
+  color: var(--text2);
+  cursor: pointer;
+  font-size: 12px;
+  font-family: var(--mono);
+  transition: all 0.15s;
+}
+.token-btn:hover { border-color: rgba(255,255,255,0.2); color: var(--text); background: var(--bg4); }
+.token-btn.active { background: var(--teal-bg); border-color: var(--teal); color: var(--teal); }
+
+/* Attention heatmap */
+.heatmap-wrap { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+.heatmap-container { flex: 1; min-width: 280px; }
+table.heatmap { border-collapse: separate; border-spacing: 3px; }
+table.heatmap td, table.heatmap th {
+  width: 46px; height: 38px; text-align: center; font-size: 11px; border-radius: 4px;
+}
+table.heatmap th { color: var(--text3); font-weight: 500; background: transparent; }
+table.heatmap td { color: var(--text); font-weight: 500; cursor: default; transition: opacity 0.2s; }
+td.masked { background: var(--bg2) !important; color: var(--text3) !important; }
+
+/* Side panel */
+.side-panel { width: 220px; }
+.qkv-box {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 14px;
+  margin-bottom: 10px;
+}
+.qkv-label {
+  font-size: 10px;
+  color: var(--text3);
+  margin-bottom: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+.qkv-vec { display: flex; gap: 4px; flex-wrap: wrap; }
+.qkv-val {
+  background: var(--bg2);
+  border-radius: 3px;
+  padding: 3px 6px;
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--teal);
+}
+
+/* Equation */
+.eq-box {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--amber);
+  border-radius: 4px;
+  padding: 14px 18px;
+  margin-top: 24px;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--amber);
+  letter-spacing: 0.2px;
+}
+.eq-step { color: var(--text3); font-size: 11px; margin-top: 6px; }
+
+/* Legend */
+.legend { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 11px; color: var(--text3); }
+.legend-grad { width: 80px; height: 10px; border-radius: 3px; background: linear-gradient(to right, var(--bg3), var(--teal)); }
+.row-label { font-size: 11px; color: var(--teal); font-weight: 600; }
+.col-label { font-size: 11px; color: var(--text2); }
+
+.info-bar {
+  background: var(--bg3);
+  border-left: 3px solid var(--teal);
+  padding: 10px 14px;
+  border-radius: 0 6px 6px 0;
+  margin-bottom: 20px;
+  font-size: 13px;
+  color: var(--text2);
+  line-height: 1.5;
+}
+.info-bar strong { color: var(--teal); }
+
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="title-main">Masked Self-Attention</span>
+  <span class="title-sub">Interactive demo</span>
+  <span class="badge">Attention · Transformer</span>
+</header>
+
+<main>
+
+<div class="sentence">
+  "The cat sat on the mat because <span class="highlight">it</span> was tired."
+</div>
+
+<div class="info-bar" id="infoBar">
+  Select a token (Query) below to see what it <strong>attends to</strong>.
+  Masked future tokens are shown in dark — the model cannot see them during generation.
+</div>
+
+<div class="section-label">Select Query Token</div>
+<div class="token-row" id="tokenRow"></div>
+
+<div class="heatmap-wrap">
+  <div class="heatmap-container">
+    <div class="section-label">Attention Weights (softmax output)</div>
+    <div id="heatmapDiv"></div>
+    <div class="legend">
+      <span>Low</span>
+      <div class="legend-grad"></div>
+      <span>High</span>
+      <span style="margin-left:12px; color:var(--bg4); background:var(--bg4); border:1px solid var(--border2); padding:2px 6px; border-radius:3px;">■</span>
+      <span>Masked (future token)</span>
+    </div>
+  </div>
+  <div class="side-panel">
+    <div class="qkv-box">
+      <div class="qkv-label">Query (Q) — "What am I looking for?"</div>
+      <div class="qkv-vec" id="qVec">—</div>
+    </div>
+    <div class="qkv-box">
+      <div class="qkv-label">Top Key match (K)</div>
+      <div class="qkv-vec" id="kVec">—</div>
+    </div>
+    <div class="qkv-box">
+      <div class="qkv-label">Value absorbed (V)</div>
+      <div class="qkv-vec" id="vVec">—</div>
+    </div>
+  </div>
+</div>
+
+<div class="eq-box">
+  Attention(Q, K, V) = softmax( Q × Kᵀ / √d ) × V
+  <div class="eq-step" id="eqStep">← select a token above to trace the computation</div>
+</div>
+
+</main>
+
+<script>
+const tokens = ["The", "cat", "sat", "on", "the", "mat", "because", "it", "was", "tired"];
+
+const rawWeights = [
+  [1.00, 0,    0,    0,    0,    0,    0,    0,    0,    0   ],
+  [0.15, 0.85, 0,    0,    0,    0,    0,    0,    0,    0   ],
+  [0.10, 0.70, 0.20, 0,    0,    0,    0,    0,    0,    0   ],
+  [0.05, 0.15, 0.60, 0.20, 0,    0,    0,    0,    0,    0   ],
+  [0.20, 0.10, 0.10, 0.10, 0.50, 0,    0,    0,    0,    0   ],
+  [0.05, 0.10, 0.15, 0.30, 0.05, 0.35, 0,    0,    0,    0   ],
+  [0.05, 0.20, 0.15, 0.10, 0.05, 0.25, 0.20, 0,    0,    0   ],
+  [0.02, 0.72, 0.03, 0.02, 0.02, 0.04, 0.10, 0.05, 0,    0   ],
+  [0.05, 0.45, 0.05, 0.05, 0.05, 0.10, 0.10, 0.10, 0.05, 0   ],
+  [0.05, 0.50, 0.05, 0.05, 0.05, 0.05, 0.05, 0.15, 0.05, 0.00]
+];
+
+const Qvecs = [
+  [0.2, -0.1, 0.8, 0.3], [0.5, 0.7, -0.2, 0.4], [0.1, 0.3, 0.6, -0.5],
+  [-0.3, 0.2, 0.7, 0.1], [0.6, -0.4, 0.2, 0.3], [0.1, 0.5, -0.3, 0.7],
+  [-0.2, 0.6, 0.4, -0.1], [0.8, 0.1, -0.3, 0.5],
+  [0.3, 0.4, 0.2, -0.6], [0.2, 0.6, -0.1, 0.4]
+];
+const Kvecs = [
+  [0.1, 0.2, 0.3, 0.4], [0.9, 0.1, -0.2, 0.6],
+  [0.2, 0.4, 0.5, -0.1], [-0.1, 0.3, 0.6, 0.2],
+  [0.5, -0.2, 0.1, 0.4], [0.3, 0.4, -0.3, 0.5],
+  [-0.1, 0.5, 0.3, 0.2], [0.7, 0.2, -0.4, 0.5],
+  [0.2, 0.3, 0.4, -0.3], [0.1, 0.5, 0.2, 0.4]
+];
+const Vvecs = [
+  [0.3, 0.1, 0.2, 0.4], [0.7, 0.5, 0.2, 0.3],
+  [0.2, 0.4, 0.6, 0.1], [0.1, 0.3, 0.5, 0.2],
+  [0.4, 0.2, 0.1, 0.5], [0.3, 0.5, 0.2, 0.4],
+  [0.2, 0.4, 0.3, 0.1], [0.6, 0.3, 0.1, 0.4],
+  [0.2, 0.4, 0.5, 0.3], [0.3, 0.2, 0.4, 0.5]
+];
+
+const descriptions = {
+  0: "<strong>\"The\"</strong>: First token. No prior context — attends only to itself.",
+  1: "<strong>\"cat\"</strong>: Strongly attends to itself — establishing its own identity as subject.",
+  2: "<strong>\"sat\"</strong>: Verb. Attends heavily to <strong>\"cat\"</strong> — identifying its subject.",
+  3: "<strong>\"on\"</strong>: Preposition. Attends to the verb <strong>\"sat\"</strong> for positional context.",
+  4: "<strong>\"the\"</strong>: Article. Attends to itself and prior <strong>\"the\"</strong> — disambiguating determiner.",
+  5: "<strong>\"mat\"</strong>: Noun. Attends to <strong>\"on\"</strong> — it is the object of the preposition.",
+  6: "<strong>\"because\"</strong>: Conjunction. Attends to <strong>\"mat\"</strong> and <strong>\"cat\"</strong> to link clauses.",
+  7: "<strong>\"it\"</strong>: Pronoun. Attends 72% to <strong>\"cat\"</strong> — resolving the anaphora correctly.",
+  8: "<strong>\"was\"</strong>: Auxiliary. Attends to <strong>\"cat\"</strong> — linking back to the subject.",
+  9: "<strong>\"tired\"</strong>: Predicate adjective. Attends to <strong>\"cat\"</strong> — the entity described."
+};
+
+function lerp(a, b, t) { return a + (b-a)*t; }
+
+function weightToColor(w) {
+  if (w < 0.001) return '#1c1c1f';
+  // dark bg3 → teal (#60d8b8 = rgb(96, 216, 184))
+  const r = Math.round(lerp(0x1c, 0x60, w));
+  const g = Math.round(lerp(0x1c, 0xd8, w));
+  const b = Math.round(lerp(0x1f, 0xb8, w));
+  return `rgb(${r},${g},${b})`;
+}
+
+function textColor(w) { return w > 0.4 ? '#0d0d0f' : '#e8e6e0'; }
+
+function fmt(v) { return v.toFixed(2); }
+
+let selectedQ = 7;
+
+function render() {
+  const row = document.getElementById('tokenRow');
+  row.innerHTML = '';
+  tokens.forEach((t, i) => {
+    const btn = document.createElement('button');
+    btn.className = 'token-btn' + (i === selectedQ ? ' active' : '');
+    btn.textContent = t;
+    btn.onclick = () => { selectedQ = i; render(); };
+    row.appendChild(btn);
+  });
+
+  document.getElementById('infoBar').innerHTML = descriptions[selectedQ];
+
+  const weights = rawWeights[selectedQ];
+  let html = '<table class="heatmap"><thead><tr><th></th>';
+  tokens.forEach((t,j) => { html += `<th class="col-label">${t}</th>`; });
+  html += '</tr></thead><tbody>';
+
+  html += `<tr><td class="row-label">${tokens[selectedQ]}</td>`;
+  weights.forEach((w, j) => {
+    const isMasked = j > selectedQ;
+    const bg = isMasked ? '#141416' : weightToColor(w);
+    const fg = isMasked ? '#4a4845' : textColor(w);
+    const display = isMasked ? '—' : (w > 0.005 ? w.toFixed(2) : '');
+    html += `<td style="background:${bg};color:${fg}" ${isMasked ? 'class="masked"' : ''}>${display}</td>`;
+  });
+  html += '</tr></tbody></table>';
+  document.getElementById('heatmapDiv').innerHTML = html;
+
+  let topK = 0;
+  weights.forEach((w,j) => { if (w > weights[topK] && j <= selectedQ) topK = j; });
+
+  document.getElementById('qVec').innerHTML = Qvecs[selectedQ].map(v=>`<span class="qkv-val">${fmt(v)}</span>`).join('');
+  document.getElementById('kVec').innerHTML = Kvecs[topK].map(v=>`<span class="qkv-val">${fmt(v)}</span>`).join('') +
+    `<span style="font-size:11px;color:var(--text3);margin-left:4px;">(${tokens[topK]})</span>`;
+  document.getElementById('vVec').innerHTML = Vvecs[topK].map(v=>`<span class="qkv-val">${fmt(v)}</span>`).join('');
+
+  const dotProd = Qvecs[selectedQ].reduce((s,v,i) => s + v*Kvecs[topK][i], 0);
+  const d = 4;
+  document.getElementById('eqStep').innerHTML =
+    `Q·Kᵀ(top) = ${fmt(dotProd)} → /√${d} = ${fmt(dotProd/Math.sqrt(d))} → softmax → weight ${fmt(weights[topK])} on "${tokens[topK]}"`;
+}
+
+render();
+</script>
+</body>
+</html>

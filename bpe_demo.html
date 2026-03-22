@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BPE — Byte Pair Encoding</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0d0d0f;
+  --bg2: #141416;
+  --bg3: #1c1c1f;
+  --bg4: #242428;
+  --border: rgba(255,255,255,0.07);
+  --border2: rgba(255,255,255,0.13);
+  --text: #e8e6e0;
+  --text2: #8a8880;
+  --text3: #4a4845;
+  --accent: #c8f060;
+  --accent2: #a8d040;
+  --purple: #b8a8f8;
+  --purple-bg: rgba(184,168,248,0.1);
+  --amber: #f0c060;
+  --amber-bg: rgba(240,192,96,0.1);
+  --teal: #60d8b8;
+  --teal-bg: rgba(96,216,184,0.1);
+  --coral: #f08070;
+  --coral-bg: rgba(240,128,112,0.1);
+  --mono: 'IBM Plex Mono', monospace;
+  --serif: 'Instrument Serif', serif;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  min-height: 100vh;
+  line-height: 1.5;
+}
+
+/* grain overlay */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='1'/%3E%3C/svg%3E");
+  opacity: 0.025;
+  pointer-events: none;
+  z-index: 1000;
+}
+
+header {
+  border-bottom: 1px solid var(--border);
+  padding: 24px 40px 20px;
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+}
+
+.title-main {
+  font-family: var(--serif);
+  font-size: 28px;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.title-sub {
+  font-size: 11px;
+  color: var(--text3);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.badge {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text3);
+  letter-spacing: 0.06em;
+  border: 1px solid var(--border);
+  padding: 3px 8px;
+  border-radius: 20px;
+}
+
+main {
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  grid-template-rows: auto auto auto;
+  gap: 1px;
+  background: var(--border);
+  min-height: calc(100vh - 73px);
+}
+
+.cell {
+  background: var(--bg);
+  padding: 24px 28px;
+}
+
+.cell-label {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text3);
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cell-label::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+/* CORPUS CELL */
+#cell-corpus { grid-column: 1; grid-row: 1; }
+
+.word-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  opacity: 0;
+  animation: fadeUp 0.3s forwards;
+}
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.word-freq {
+  font-size: 11px;
+  color: var(--text3);
+  min-width: 22px;
+  text-align: right;
+}
+
+.token-seq {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.tok {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 4px;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  font-family: var(--mono);
+  color: var(--text2);
+  transition: background 0.25s, border-color 0.25s, color 0.25s;
+  position: relative;
+}
+
+.tok.next-merge {
+  background: var(--purple-bg);
+  border-color: var(--purple);
+  color: var(--purple);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%,100% { box-shadow: 0 0 0 0 rgba(184,168,248,0.3); }
+  50% { box-shadow: 0 0 0 4px rgba(184,168,248,0.1); }
+}
+
+.tok.just-merged {
+  background: var(--teal-bg);
+  border-color: var(--teal);
+  color: var(--teal);
+}
+
+.tok-sep {
+  font-size: 10px;
+  color: var(--text3);
+}
+
+/* CONTROLS CELL */
+#cell-controls {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.step-counter {
+  font-family: var(--serif);
+  font-size: 48px;
+  color: var(--accent);
+  line-height: 1;
+  margin-bottom: 4px;
+}
+
+.step-desc {
+  font-size: 11px;
+  color: var(--text3);
+}
+
+.btn-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+button {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 10px 16px;
+  border-radius: 6px;
+  border: 1px solid var(--border2);
+  background: var(--bg3);
+  color: var(--text2);
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+button:hover {
+  background: var(--bg4);
+  border-color: rgba(255,255,255,0.2);
+  color: var(--text);
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0d0d0f;
+  font-weight: 600;
+}
+
+button.primary:hover {
+  background: var(--accent2);
+  border-color: var(--accent2);
+}
+
+button:active { transform: scale(0.98); }
+
+button .kbd {
+  margin-left: auto;
+  font-size: 10px;
+  opacity: 0.5;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 1px 5px;
+}
+
+/* PAIRS CELL */
+#cell-pairs { grid-column: 1; grid-row: 2; }
+
+.pair-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 6px;
+}
+
+.pair-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg2);
+  transition: all 0.2s;
+}
+
+.pair-item.top {
+  border-color: var(--amber);
+  background: var(--amber-bg);
+}
+
+.pair-tokens {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+}
+
+.pair-tok {
+  font-size: 12px;
+  color: var(--text);
+  font-family: var(--mono);
+}
+
+.pair-item.top .pair-tok { color: var(--amber); }
+
+.pair-plus {
+  font-size: 10px;
+  color: var(--text3);
+}
+
+.pair-bar-wrap {
+  width: 50px;
+  height: 3px;
+  background: var(--bg4);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.pair-bar {
+  height: 100%;
+  background: var(--text3);
+  border-radius: 2px;
+  transition: width 0.4s;
+}
+
+.pair-item.top .pair-bar { background: var(--amber); }
+
+.pair-count {
+  font-size: 11px;
+  color: var(--text3);
+  min-width: 16px;
+  text-align: right;
+}
+
+.pair-item.top .pair-count { color: var(--amber); }
+
+/* LOG + VOCAB */
+#cell-log { grid-column: 1; grid-row: 3; }
+
+.log-entries {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.log-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+  opacity: 0;
+  animation: fadeUp 0.25s forwards;
+}
+
+.log-entry:last-child { border-bottom: none; }
+
+.log-step { color: var(--text3); min-width: 24px; }
+.log-pair { color: var(--text2); }
+.log-arrow { color: var(--text3); }
+.log-result { color: var(--teal); font-weight: 500; }
+.log-cnt { color: var(--text3); margin-left: auto; }
+
+/* ENCODE */
+#cell-encode {
+  grid-column: 2;
+  grid-row: 3;
+  border-left: 1px solid var(--border);
+}
+
+#cell-vocab {
+  grid-column: 1 / 3;
+  grid-row: 4;
+  border-top: 1px solid var(--border);
+}
+
+.vocab-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.vocab-tok {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  color: var(--text3);
+  font-family: var(--mono);
+  transition: all 0.3s;
+}
+
+.vocab-tok.new {
+  background: var(--teal-bg);
+  border-color: var(--teal);
+  color: var(--teal);
+}
+
+.encode-input-wrap {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+input[type=text] {
+  flex: 1;
+  font-family: var(--mono);
+  font-size: 13px;
+  padding: 8px 12px;
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  border-radius: 5px;
+  color: var(--text);
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+input[type=text]:focus { border-color: var(--accent); }
+
+.encode-result {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 36px;
+}
+
+.enc-tok {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 5px;
+  font-size: 13px;
+  font-family: var(--mono);
+  font-weight: 500;
+  border: 1px solid;
+}
+
+.enc-char-count {
+  font-size: 11px;
+  color: var(--text3);
+  margin-top: 8px;
+}
+
+/* scrollbar */
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+/* keyboard shortcut listener */
+</style>
+</head>
+<body>
+
+<header>
+  <span class="title-main">Byte Pair Encoding</span>
+  <span class="title-sub">Interactive demo</span>
+  <span class="badge">BPE · Tokenization</span>
+</header>
+
+<main>
+
+  <div class="cell" id="cell-corpus">
+    <div class="cell-label">Corpus — current tokenization</div>
+    <div id="corpus-view"></div>
+  </div>
+
+  <div class="cell" id="cell-controls">
+    <div class="cell-label">Controls</div>
+    <div class="step-counter" id="step-num">00</div>
+    <div class="step-desc" id="step-desc">Press step to begin merging</div>
+
+    <div class="btn-group" style="margin-top: 8px;">
+      <button class="primary" onclick="stepBPE()" id="btn-step">
+        Step merge
+        <span class="kbd">Space</span>
+      </button>
+      <button onclick="runN(5)">Run 5 steps <span class="kbd">5</span></button>
+      <button onclick="runN(20)">Run 20 steps <span class="kbd">A</span></button>
+      <button onclick="resetBPE()">Reset <span class="kbd">R</span></button>
+    </div>
+
+    <div style="margin-top: auto; padding-top: 16px; border-top: 1px solid var(--border);">
+      <div style="font-size:10px;color:var(--text3);letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px;">Next merge</div>
+      <div id="next-merge-display" style="font-size:16px;color:var(--purple);font-family:var(--mono);min-height:24px;"></div>
+    </div>
+  </div>
+
+  <div class="cell" id="cell-pairs">
+    <div class="cell-label">Pair frequencies</div>
+    <div class="pair-list" id="pairs-view"></div>
+  </div>
+
+  <div class="cell" id="cell-log">
+    <div class="cell-label">Merge log</div>
+    <div class="log-entries" id="log-view">
+      <div style="font-size:12px;color:var(--text3)">No merges yet</div>
+    </div>
+  </div>
+
+  <div class="cell" id="cell-encode">
+    <div class="cell-label">Encode a word</div>
+    <div class="encode-input-wrap">
+      <input type="text" id="encode-input" value="lower" oninput="encodeWord(this.value)" placeholder="type a word..." />
+    </div>
+    <div class="encode-result" id="encode-result"></div>
+    <div class="enc-char-count" id="enc-stats"></div>
+  </div>
+
+  <div class="cell" id="cell-vocab">
+    <div class="cell-label">Vocabulary — <span id="vocab-count">0</span> tokens</div>
+    <div class="vocab-grid" id="vocab-view"></div>
+  </div>
+
+</main>
+
+<script>
+const CORPUS_RAW = ["low","low","low","low","low","lower","lower","newer","newer","newer","newer","wider","wider","new","new"];
+const EOW = "</w>";
+
+const PALETTE = [
+  { bg:"rgba(184,168,248,0.12)", border:"#b8a8f8", text:"#c8bcf8" },
+  { bg:"rgba(96,216,184,0.12)",  border:"#60d8b8", text:"#80e8c8" },
+  { bg:"rgba(240,192,96,0.12)",  border:"#f0c060", text:"#f8d080" },
+  { bg:"rgba(240,128,112,0.12)", border:"#f08070", text:"#f8a090" },
+  { bg:"rgba(200,240,96,0.12)",  border:"#c8f060", text:"#d8f880" },
+  { bg:"rgba(120,180,248,0.12)", border:"#78b4f8", text:"#98c8f8" },
+  { bg:"rgba(248,160,200,0.12)", border:"#f8a0c8", text:"#f8c0d8" },
+];
+
+let corpus = [], vocab = new Set(), merges = [], stepCount = 0, lastMergeStr = "";
+
+function wordKey(w) { return w.join("\x01"); }
+
+function getWordCounts() {
+  const wc = {};
+  CORPUS_RAW.forEach(w => { wc[w] = (wc[w]||0)+1; });
+  return wc;
+}
+
+function initCorpus() {
+  const wc = getWordCounts();
+  corpus = [];
+  const seen = {};
+  CORPUS_RAW.forEach(w => {
+    if (!seen[w]) {
+      seen[w] = true;
+      corpus.push({ word: w, toks: w.split("").concat([EOW]), freq: wc[w] });
+    }
+  });
+  vocab = new Set();
+  corpus.forEach(e => e.toks.forEach(t => vocab.add(t)));
+  merges = []; stepCount = 0; lastMergeStr = "";
+  render();
+}
+
+function getPairCounts() {
+  const counts = {};
+  corpus.forEach(({ toks, freq }) => {
+    for (let i = 0; i < toks.length - 1; i++) {
+      const key = toks[i] + "\x00" + toks[i+1];
+      counts[key] = (counts[key]||0) + freq;
+    }
+  });
+  return counts;
+}
+
+function applyMerge(a, b) {
+  const merged = a + b;
+  corpus.forEach(entry => {
+    const out = []; let i = 0;
+    while (i < entry.toks.length) {
+      if (entry.toks[i] === a && entry.toks[i+1] === b) { out.push(merged); i += 2; }
+      else { out.push(entry.toks[i]); i++; }
+    }
+    entry.toks = out;
+  });
+  vocab.add(merged);
+  lastMergeStr = merged;
+}
+
+function stepBPE() {
+  const counts = getPairCounts();
+  if (!Object.keys(counts).length) return;
+  let best = null, bestCnt = 0;
+  for (const [k, v] of Object.entries(counts)) { if (v > bestCnt) { best = k; bestCnt = v; } }
+  if (!best) return;
+  const [a, b] = best.split("\x00");
+  merges.push([a, b, bestCnt]);
+  applyMerge(a, b);
+  stepCount++;
+  render();
+}
+
+function runN(n) { for (let i = 0; i < n; i++) stepBPE(); }
+
+function resetBPE() {
+  initCorpus();
+  document.getElementById("encode-input").value = "lower";
+  encodeWord("lower");
+}
+
+function fmt(t) { return t.replace(EOW, "·"); }
+
+function render() {
+  const counts = getPairCounts();
+  let bestPair = null, bestCnt = 0;
+  for (const [k, v] of Object.entries(counts)) { if (v > bestCnt) { bestPair = k; bestCnt = v; } }
+  const [ba, bb] = bestPair ? bestPair.split("\x00") : ["",""];
+
+  // step counter
+  document.getElementById("step-num").textContent = String(stepCount).padStart(2, "0");
+  document.getElementById("step-desc").textContent = stepCount === 0
+    ? "Press step to begin merging"
+    : `Merged ${fmt(merges[merges.length-1][0])} + ${fmt(merges[merges.length-1][1])}`;
+
+  // next merge display
+  if (bestPair) {
+    document.getElementById("next-merge-display").textContent =
+      fmt(ba) + "  +  " + fmt(bb) + "  →  " + fmt(ba+bb);
+  } else {
+    document.getElementById("next-merge-display").textContent = "—";
+  }
+
+  // corpus
+  let chtml = "";
+  corpus.forEach(({ word, toks, freq }, wi) => {
+    chtml += `<div class="word-row" style="animation-delay:${wi*30}ms">`;
+    chtml += `<span class="word-freq">${freq}×</span>`;
+    chtml += `<div class="token-seq">`;
+    toks.forEach((tok, j) => {
+      const isNext = tok === ba && toks[j+1] === bb;
+      const isLast = tok === lastMergeStr && stepCount > 0;
+      let cls = "tok";
+      if (isNext) cls += " next-merge";
+      else if (isLast) cls += " just-merged";
+      chtml += `<span class="${cls}">${fmt(tok)}</span>`;
+      if (j < toks.length - 1) chtml += `<span class="tok-sep">·</span>`;
+    });
+    chtml += `</div></div>`;
+  });
+  document.getElementById("corpus-view").innerHTML = chtml;
+
+  // pairs
+  const sorted = Object.entries(counts).sort((a,b) => b[1]-a[1]).slice(0, 12);
+  const max = sorted.length ? sorted[0][1] : 1;
+  let phtml = "";
+  sorted.forEach(([k, v], i) => {
+    const [a, b] = k.split("\x00");
+    const pct = Math.round(v/max*100);
+    phtml += `<div class="pair-item${i===0?' top':''}">
+      <div class="pair-tokens">
+        <span class="pair-tok">${fmt(a)}</span>
+        <span class="pair-plus">+</span>
+        <span class="pair-tok">${fmt(b)}</span>
+      </div>
+      <div class="pair-bar-wrap"><div class="pair-bar" style="width:${pct}%"></div></div>
+      <span class="pair-count">${v}</span>
+    </div>`;
+  });
+  document.getElementById("pairs-view").innerHTML = phtml || `<span style="font-size:12px;color:var(--text3)">No pairs remaining</span>`;
+
+  // log
+  if (merges.length) {
+    let lhtml = "";
+    [...merges].reverse().forEach(([a, b, cnt], i) => {
+      const step = merges.length - i;
+      lhtml += `<div class="log-entry" style="animation-delay:${i*20}ms">
+        <span class="log-step">${String(step).padStart(2,"0")}</span>
+        <span class="log-pair">${fmt(a)} + ${fmt(b)}</span>
+        <span class="log-arrow">→</span>
+        <span class="log-result">${fmt(a+b)}</span>
+        <span class="log-cnt">${cnt}</span>
+      </div>`;
+    });
+    document.getElementById("log-view").innerHTML = lhtml;
+  }
+
+  // vocab
+  const sortedVocab = [...vocab].sort();
+  const newTok = lastMergeStr;
+  document.getElementById("vocab-count").textContent = sortedVocab.length;
+  let vhtml = "";
+  sortedVocab.forEach(t => {
+    const isNew = t === newTok && stepCount > 0;
+    vhtml += `<span class="vocab-tok${isNew?' new':''}">${fmt(t)}</span>`;
+  });
+  document.getElementById("vocab-view").innerHTML = vhtml;
+
+  encodeWord(document.getElementById("encode-input").value);
+}
+
+function palFor(s) {
+  let h = 0; for (const c of s) h = (h*31 + c.charCodeAt(0)) % PALETTE.length;
+  return PALETTE[h];
+}
+
+function encodeWord(word) {
+  const el = document.getElementById("encode-result");
+  const stats = document.getElementById("enc-stats");
+  if (!word.trim()) { el.innerHTML = ""; stats.textContent = ""; return; }
+  let toks = word.trim().split("").concat([EOW]);
+  merges.forEach(([a, b]) => {
+    const out = []; let i = 0;
+    while (i < toks.length) {
+      if (toks[i] === a && toks[i+1] === b) { out.push(a+b); i += 2; }
+      else { out.push(toks[i]); i++; }
+    }
+    toks = out;
+  });
+  let html = "";
+  toks.forEach(t => {
+    const p = palFor(t);
+    html += `<span class="enc-tok" style="background:${p.bg};border-color:${p.border};color:${p.text}">${fmt(t)}</span>`;
+  });
+  el.innerHTML = html;
+  const charCount = word.length;
+  stats.textContent = `${charCount} chars → ${toks.length} token${toks.length!==1?'s':''}`;
+}
+
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.code === "Space") { e.preventDefault(); stepBPE(); }
+  if (e.key === "5") runN(5);
+  if (e.key.toLowerCase() === "a") runN(20);
+  if (e.key.toLowerCase() === "r") resetBPE();
+});
+
+initCorpus();
+encodeWord("lower");
+</script>
+</body>
+</html>

@@ -1,0 +1,897 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ollama Logprobs Viewer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+    <style>
+        /* ── Variables ──────────────────────────────────────── */
+        :root {
+            --bg-base:    #0d0d0f;
+            --bg-surface: #141416;
+            --bg-overlay: #1c1c1f;
+            --bg-inset:   #0a0a0c;
+            --border:     rgba(255,255,255,0.10);
+            --border-dim: rgba(255,255,255,0.06);
+            --fg:         #e8e6e0;
+            --fg-muted:   #8a8880;
+            --fg-subtle:  #4a4845;
+            --accent:     #60d8b8;
+            --accent-bg:  rgba(96,216,184,0.15);
+            --success:    #c8f060;
+            --warning:    #f0c060;
+            --danger:     #f08070;
+            /* full palette for consistency */
+            --purple:     #b8a8f8;
+            --teal:       #60d8b8;
+            --coral:      #f08070;
+            --amber:      #f0c060;
+            --mono: 'IBM Plex Mono', monospace;
+            --serif: 'Instrument Serif', serif;
+        }
+
+        /* ── Reset & Base ──────────────────────────────────── */
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body { height: 100%; }
+        body {
+            font-family: var(--mono);
+            background: var(--bg-base);
+            color: var(--fg);
+            overflow: hidden;
+        }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: var(--fg-muted); }
+
+        /* Grain overlay */
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='1'/%3E%3C/svg%3E");
+            opacity: 0.02;
+            pointer-events: none;
+            z-index: 9999;
+        }
+
+        /* ── App Layout ────────────────────────────────────── */
+        #app {
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+
+        /* ── Header ────────────────────────────────────────── */
+        .header {
+            display: flex;
+            align-items: baseline;
+            gap: 16px;
+            padding: 18px 28px 16px;
+            background: var(--bg-base);
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
+        }
+        .header .title-main {
+            font-family: var(--serif);
+            font-size: 22px;
+            color: var(--fg);
+            letter-spacing: -0.01em;
+        }
+        .header .title-sub {
+            font-size: 11px;
+            color: var(--fg-subtle);
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+        }
+        .header .badge {
+            margin-left: auto;
+            font-size: 10px;
+            color: var(--fg-subtle);
+            letter-spacing: 0.06em;
+            border: 1px solid var(--border-dim);
+            padding: 3px 8px;
+            border-radius: 20px;
+        }
+        .header .dot {
+            display: inline-block;
+            width: 7px; height: 7px;
+            background: var(--success);
+            border-radius: 50%;
+            margin-right: 6px;
+            flex-shrink: 0;
+            align-self: center;
+        }
+
+        /* ── Controls ──────────────────────────────────────── */
+        .controls {
+            display: flex;
+            gap: 10px;
+            padding: 12px 20px;
+            background: var(--bg-surface);
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
+            align-items: flex-end;
+        }
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .control-group label {
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--fg-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        select, textarea {
+            background: var(--bg-inset);
+            border: 1px solid var(--border);
+            color: var(--fg);
+            border-radius: 6px;
+            padding: 8px 12px;
+            font-family: inherit;
+            font-size: 14px;
+        }
+        select:focus, textarea:focus {
+            outline: none;
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px rgba(31, 111, 235, 0.3);
+        }
+        select { cursor: pointer; min-width: 200px; }
+        textarea {
+            flex: 1;
+            resize: none;
+            min-height: 38px;
+            max-height: 80px;
+            line-height: 1.4;
+        }
+        .prompt-group { flex: 1; }
+
+        .btn {
+            border: none;
+            border-radius: 6px;
+            padding: 8px 20px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.15s, opacity 0.15s;
+            white-space: nowrap;
+            height: 38px;
+        }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-primary { background: var(--accent); color: #0d0d0f; font-weight: 600; }
+        .btn-primary:hover:not(:disabled) { background: #80e8cc; }
+        .btn-danger  { background: var(--coral-bg, rgba(240,128,112,0.15)); color: var(--danger); border: 1px solid rgba(240,128,112,0.3); }
+        .btn-danger:hover:not(:disabled) { background: rgba(240,128,112,0.25); }
+
+        /* ── Main Panels ───────────────────────────────────── */
+        .main {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+        }
+        .panel {
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        .response-panel {
+            width: 38%;
+            border-right: 1px solid var(--border);
+        }
+        .details-panel {
+            flex: 1;
+        }
+        .panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 10px 16px;
+            border-bottom: 1px solid var(--border-dim);
+            flex-shrink: 0;
+        }
+        .panel-header h2 {
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--fg-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .panel-body {
+            flex: 1;
+            overflow-y: auto;
+            padding: 16px;
+        }
+
+        /* ── Toggle ────────────────────────────────────────── */
+        .toggle {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            color: var(--fg-muted);
+            cursor: pointer;
+        }
+        .toggle input { cursor: pointer; }
+
+        .token-counter {
+            font-size: 12px;
+            color: var(--fg-subtle);
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* ── Response Text ─────────────────────────────────── */
+        .response-text {
+            line-height: 1.7;
+            font-size: 15px;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+        .response-token {
+            display: inline;
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+            border-radius: 2px;
+            transition: border-color 0.15s, background 0.15s;
+            position: relative;
+        }
+        .response-token:hover {
+            filter: brightness(1.3);
+        }
+        .response-token.thinking-token {
+            display: none;
+            opacity: 0.4;
+            font-style: italic;
+        }
+        #app.show-thinking .response-token.thinking-token {
+            display: inline;
+        }
+        .response-token.active {
+            outline: 2px solid var(--accent);
+            outline-offset: 1px;
+            border-radius: 3px;
+        }
+
+        /* Tooltip on hover */
+        .response-token::after {
+            content: attr(data-tip);
+            position: absolute;
+            bottom: calc(100% + 6px);
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--bg-overlay);
+            border: 1px solid var(--border);
+            color: var(--fg);
+            font-size: 12px;
+            padding: 4px 8px;
+            border-radius: 6px;
+            white-space: nowrap;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.15s;
+            z-index: 10;
+            font-style: normal;
+            font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+        }
+        .response-token:hover::after { opacity: 1; }
+
+        /* Blinking cursor during generation */
+        .cursor {
+            display: inline-block;
+            width: 2px;
+            height: 1.1em;
+            background: var(--accent);
+            vertical-align: text-bottom;
+            margin-left: 1px;
+            animation: blink 0.8s ease-in-out infinite;
+        }
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0; }
+        }
+
+        /* ── Stats ─────────────────────────────────────────── */
+        .stats {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            padding: 12px 16px;
+            border-top: 1px solid var(--border-dim);
+            flex-shrink: 0;
+        }
+        .stat {
+            background: var(--bg-overlay);
+            border-radius: 6px;
+            padding: 8px 10px;
+        }
+        .stat-label {
+            display: block;
+            font-size: 10px;
+            font-weight: 600;
+            color: var(--fg-subtle);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-bottom: 2px;
+        }
+        .stat-value {
+            font-size: 14px;
+            font-weight: 600;
+            font-family: 'SFMono-Regular', Consolas, monospace;
+        }
+
+        /* ── Token Detail Cards ────────────────────────────── */
+        .logprobs-feed {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .token-card {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-dim);
+            border-radius: 8px;
+            padding: 10px 12px;
+            animation: fadeSlideIn 0.12s ease-out;
+        }
+        .token-card.thinking-card {
+            display: none;
+            opacity: 0.5;
+        }
+        #app.show-thinking .token-card.thinking-card {
+            display: block;
+        }
+        .token-card.highlighted {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 1px var(--accent);
+        }
+        @keyframes fadeSlideIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+
+        .card-header {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 6px;
+        }
+        .step-badge {
+            background: var(--bg-overlay);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--fg-subtle);
+            padding: 1px 6px;
+            font-variant-numeric: tabular-nums;
+        }
+        .chosen-token {
+            font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+            font-size: 14px;
+            font-weight: 600;
+        }
+        .chosen-prob {
+            margin-left: auto;
+            font-size: 13px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            font-family: 'SFMono-Regular', Consolas, monospace;
+        }
+
+        /* ── Candidate Bars ────────────────────────────────── */
+        .candidates {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+        .candidate-row {
+            display: grid;
+            grid-template-columns: 52px 1fr auto;
+            gap: 8px;
+            align-items: center;
+            font-size: 12px;
+        }
+        .cand-prob {
+            text-align: right;
+            font-family: 'SFMono-Regular', Consolas, monospace;
+            font-variant-numeric: tabular-nums;
+            color: var(--fg-muted);
+        }
+        .prob-bar-bg {
+            background: var(--bg-inset);
+            border-radius: 3px;
+            height: 18px;
+            overflow: hidden;
+        }
+        .prob-bar-fill {
+            height: 100%;
+            border-radius: 3px;
+            min-width: 2px;
+            transition: width 0.2s ease;
+        }
+        .cand-token {
+            font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+            color: var(--fg-muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 160px;
+        }
+        .cand-token.chosen { color: var(--fg); font-weight: 600; }
+
+        /* ── Empty & Error States ──────────────────────────── */
+        .empty-state {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 100%;
+            color: var(--fg-subtle);
+            font-size: 14px;
+            text-align: center;
+            padding: 20px;
+        }
+        .error-banner {
+            background: #3d1214;
+            border: 1px solid #f8514933;
+            color: var(--danger);
+            padding: 10px 16px;
+            font-size: 13px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .error-banner button {
+            background: none;
+            border: none;
+            color: var(--danger);
+            cursor: pointer;
+            font-size: 18px;
+            margin-left: auto;
+            padding: 0 4px;
+        }
+
+        /* ── Responsive ────────────────────────────────────── */
+        @media (max-width: 800px) {
+            .main { flex-direction: column; }
+            .response-panel { width: 100%; border-right: none; border-bottom: 1px solid var(--border); max-height: 35vh; }
+        }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <!-- Header -->
+        <header class="header">
+            <span class="dot"></span>
+            <span class="title-main">Logprobs Viewer</span>
+            <span class="title-sub">Ollama · token probabilities</span>
+            <span class="badge">Live generation</span>
+        </header>
+
+        <!-- Error banner (hidden by default) -->
+        <div id="error-banner" class="error-banner" style="display:none">
+            <span id="error-text"></span>
+            <button onclick="hideError()">&times;</button>
+        </div>
+
+        <!-- Controls -->
+        <div class="controls">
+            <div class="control-group">
+                <label for="model-select">Model</label>
+                <select id="model-select">
+                    <option value="">Loading models...</option>
+                </select>
+            </div>
+            <div class="control-group prompt-group">
+                <label for="prompt">Prompt</label>
+                <textarea id="prompt" placeholder="Enter a prompt... (Shift+Enter for newline)" rows="1"></textarea>
+            </div>
+            <label class="toggle" title="Append /no_think to disable thinking on models like qwen3">
+                <input type="checkbox" id="no-think" checked> No think
+            </label>
+            <button id="btn-generate" class="btn btn-primary" disabled>Generate</button>
+            <button id="btn-stop" class="btn btn-danger" style="display:none">Stop</button>
+        </div>
+
+        <!-- Main Panels -->
+        <main class="main">
+            <!-- Left: Response -->
+            <section class="panel response-panel">
+                <div class="panel-header">
+                    <h2>Response</h2>
+                    <label class="toggle">
+                        <input type="checkbox" id="show-thinking"> Show thinking
+                    </label>
+                </div>
+                <div class="panel-body" id="response-body">
+                    <div id="response-text" class="response-text"></div>
+                    <div id="response-empty" class="empty-state">Generated text appears here</div>
+                </div>
+                <div id="stats" class="stats" style="display:none"></div>
+            </section>
+
+            <!-- Right: Token Details -->
+            <section class="panel details-panel">
+                <div class="panel-header">
+                    <h2>Token Probabilities</h2>
+                    <span id="token-counter" class="token-counter"></span>
+                </div>
+                <div class="panel-body" id="details-body">
+                    <div id="logprobs-feed" class="logprobs-feed"></div>
+                    <div id="details-empty" class="empty-state">Token-by-token probabilities appear here</div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script>
+        // ── DOM References ─────────────────────────────────────
+        const modelSelect    = document.getElementById('model-select');
+        const promptInput    = document.getElementById('prompt');
+        const btnGenerate    = document.getElementById('btn-generate');
+        const btnStop        = document.getElementById('btn-stop');
+        const responseText   = document.getElementById('response-text');
+        const responseEmpty  = document.getElementById('response-empty');
+        const responseBody   = document.getElementById('response-body');
+        const logprobsFeed   = document.getElementById('logprobs-feed');
+        const detailsEmpty   = document.getElementById('details-empty');
+        const detailsBody    = document.getElementById('details-body');
+        const tokenCounter   = document.getElementById('token-counter');
+        const statsDiv       = document.getElementById('stats');
+        const showThinkingCb = document.getElementById('show-thinking');
+        const noThinkCb      = document.getElementById('no-think');
+        const errorBanner    = document.getElementById('error-banner');
+        const errorTextEl    = document.getElementById('error-text');
+
+        // ── State ──────────────────────────────────────────────
+        let abortController = null;
+        let stepCount = 0;
+        let probSum = 0;
+        let probCount = 0;
+        let minProb = { prob: Infinity, token: '', step: 0 };
+        let maxProb = { prob: -1, token: '', step: 0 };
+
+        // ── Utility Functions ──────────────────────────────────
+
+        /** Map a probability (0–1) to an HSL color string.
+         *  green at 100%, yellow at 50%, red at 0%. */
+        function probToHSL(prob, alpha) {
+            if (prob == null) return alpha != null ? 'hsla(210,10%,58%,' + alpha + ')' : 'hsl(210,10%,58%)';
+            const hue = Math.round(prob * 120); // 0=red, 60=yellow, 120=green
+            if (alpha != null) return 'hsla(' + hue + ',80%,50%,' + alpha + ')';
+            return 'hsl(' + hue + ',80%,50%)';
+        }
+
+        /** Make a token string readable — show whitespace visibly. */
+        function tokenRepr(token) {
+            return '"' + token.replace(/\n/g, '\\n').replace(/\t/g, '\\t').replace(/\r/g, '\\r') + '"';
+        }
+
+        /** HTML-escape a string. */
+        function esc(str) {
+            const d = document.createElement('div');
+            d.textContent = str;
+            return d.innerHTML;
+        }
+
+        /** Auto-scroll a container to bottom, but only if user hasn't scrolled up. */
+        function autoScroll(el) {
+            const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+            if (nearBottom) el.scrollTop = el.scrollHeight;
+        }
+
+        // ── Error Handling ─────────────────────────────────────
+        function showError(msg) {
+            errorTextEl.textContent = msg;
+            errorBanner.style.display = 'flex';
+        }
+        function hideError() {
+            errorBanner.style.display = 'none';
+        }
+
+        // ── Fetch Models ───────────────────────────────────────
+        async function fetchModels() {
+            try {
+                const resp = await fetch('/api/models');
+                if (!resp.ok) throw new Error('Failed to fetch models');
+                const data = await resp.json();
+
+                modelSelect.innerHTML = '';
+                if (data.models.length === 0) {
+                    modelSelect.innerHTML = '<option value="">No models installed</option>';
+                    return;
+                }
+                for (const name of data.models) {
+                    const opt = document.createElement('option');
+                    opt.value = name;
+                    opt.textContent = name;
+                    modelSelect.appendChild(opt);
+                }
+                btnGenerate.disabled = false;
+            } catch (err) {
+                showError('Cannot connect to Ollama. Is it running?');
+                modelSelect.innerHTML = '<option value="">Connection failed</option>';
+            }
+        }
+
+        // ── Reset State ────────────────────────────────────────
+        function reset() {
+            hideError();
+            responseText.innerHTML = '';
+            logprobsFeed.innerHTML = '';
+            responseEmpty.style.display = 'none';
+            detailsEmpty.style.display = 'none';
+            statsDiv.style.display = 'none';
+            tokenCounter.textContent = '';
+            stepCount = 0;
+            probSum = 0;
+            probCount = 0;
+            minProb = { prob: Infinity, token: '', step: 0 };
+            maxProb = { prob: -1, token: '', step: 0 };
+        }
+
+        // ── Toggle Generating UI State ─────────────────────────
+        function setGenerating(on) {
+            btnGenerate.style.display = on ? 'none' : '';
+            btnStop.style.display = on ? '' : 'none';
+            promptInput.disabled = on;
+            modelSelect.disabled = on;
+
+            // Add/remove blinking cursor
+            const existing = responseText.querySelector('.cursor');
+            if (on && !existing) {
+                const cur = document.createElement('span');
+                cur.className = 'cursor';
+                responseText.appendChild(cur);
+            } else if (!on && existing) {
+                existing.remove();
+            }
+        }
+
+        // ── Process a Single Token ─────────────────────────────
+        function processToken(data) {
+            const token = data.token;
+            const prob = data.prob;
+            const step = data.step;
+
+            // Server tells us if this token is from the thinking phase
+            const isThinking = !!data.thinking;
+
+            // Update stats
+            stepCount = step;
+            if (prob != null) {
+                probSum += prob;
+                probCount++;
+                if (prob < minProb.prob) minProb = { prob, token, step };
+                if (prob > maxProb.prob) maxProb = { prob, token, step };
+            }
+            tokenCounter.textContent = step + ' tokens';
+
+            // Add to response panel
+            addResponseToken(token, prob, step, isThinking);
+
+            // Add detail card
+            addTokenCard(data, isThinking);
+        }
+
+        // ── Add Token to Response Panel ────────────────────────
+        function addResponseToken(token, prob, step, isThinking) {
+            // Insert before the blinking cursor
+            const cursor = responseText.querySelector('.cursor');
+
+            const span = document.createElement('span');
+            span.className = 'response-token' + (isThinking ? ' thinking-token' : '');
+            span.dataset.step = step;
+            span.textContent = token;
+
+            if (prob != null) {
+                span.style.backgroundColor = probToHSL(prob, 0.12);
+                span.style.borderBottomColor = probToHSL(prob, 0.5);
+                span.setAttribute('data-tip', 'Step ' + step + ': ' + (prob * 100).toFixed(1) + '%');
+            } else {
+                span.setAttribute('data-tip', 'Step ' + step + ': no logprobs');
+            }
+
+            // Click to scroll to the detail card
+            span.addEventListener('click', () => {
+                // Remove previous highlight
+                document.querySelectorAll('.token-card.highlighted').forEach(c => c.classList.remove('highlighted'));
+                document.querySelectorAll('.response-token.active').forEach(t => t.classList.remove('active'));
+                span.classList.add('active');
+                const card = document.getElementById('card-' + step);
+                if (card) {
+                    card.classList.add('highlighted');
+                    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+            });
+
+            if (cursor) {
+                responseText.insertBefore(span, cursor);
+            } else {
+                responseText.appendChild(span);
+            }
+            autoScroll(responseBody);
+        }
+
+        // ── Add Detail Card ────────────────────────────────────
+        function addTokenCard(data, isThinking) {
+            const card = document.createElement('div');
+            card.className = 'token-card' + (isThinking ? ' thinking-card' : '');
+            card.id = 'card-' + data.step;
+
+            // Header row: step badge + chosen token + probability
+            const header = document.createElement('div');
+            header.className = 'card-header';
+
+            const badge = document.createElement('span');
+            badge.className = 'step-badge';
+            badge.textContent = data.step;
+
+            const chosenTok = document.createElement('span');
+            chosenTok.className = 'chosen-token';
+            chosenTok.style.color = probToHSL(data.prob);
+            chosenTok.textContent = tokenRepr(data.token);
+
+            const chosenProb = document.createElement('span');
+            chosenProb.className = 'chosen-prob';
+            chosenProb.style.color = probToHSL(data.prob);
+            chosenProb.textContent = data.prob != null ? (data.prob * 100).toFixed(1) + '%' : '—';
+
+            header.append(badge, chosenTok, chosenProb);
+            card.appendChild(header);
+
+            // Candidate bars
+            if (data.candidates.length > 0) {
+                const candidates = document.createElement('div');
+                candidates.className = 'candidates';
+
+                for (const c of data.candidates) {
+                    const row = document.createElement('div');
+                    row.className = 'candidate-row';
+
+                    const isChosen = c.token === data.token;
+                    const pct = (c.prob * 100);
+
+                    row.innerHTML =
+                        '<span class="cand-prob">' + pct.toFixed(1) + '%</span>' +
+                        '<div class="prob-bar-bg"><div class="prob-bar-fill" style="width:' + pct + '%;background:' + probToHSL(c.prob) + '"></div></div>' +
+                        '<span class="cand-token' + (isChosen ? ' chosen' : '') + '">' + esc(tokenRepr(c.token)) + (isChosen ? ' ◄' : '') + '</span>';
+
+                    candidates.appendChild(row);
+                }
+                card.appendChild(candidates);
+            }
+
+            // Click card to highlight its response token
+            card.addEventListener('click', () => {
+                document.querySelectorAll('.token-card.highlighted').forEach(c => c.classList.remove('highlighted'));
+                document.querySelectorAll('.response-token.active').forEach(t => t.classList.remove('active'));
+                card.classList.add('highlighted');
+                const respToken = responseText.querySelector('[data-step="' + data.step + '"]');
+                if (respToken) {
+                    respToken.classList.add('active');
+                    respToken.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+            });
+
+            logprobsFeed.appendChild(card);
+            autoScroll(detailsBody);
+        }
+
+        // ── Show Final Stats ───────────────────────────────────
+        function showFinalStats() {
+            if (probCount === 0) return;
+
+            const avg = probSum / probCount;
+            statsDiv.innerHTML =
+                '<div class="stat"><span class="stat-label">Tokens</span><span class="stat-value">' + stepCount + '</span></div>' +
+                '<div class="stat"><span class="stat-label">Avg Confidence</span><span class="stat-value" style="color:' + probToHSL(avg) + '">' + (avg * 100).toFixed(1) + '%</span></div>' +
+                '<div class="stat"><span class="stat-label">Most Certain</span><span class="stat-value" style="color:' + probToHSL(maxProb.prob) + '">' + esc(tokenRepr(maxProb.token)) + ' ' + (maxProb.prob * 100).toFixed(1) + '%</span></div>' +
+                '<div class="stat"><span class="stat-label">Least Certain</span><span class="stat-value" style="color:' + probToHSL(minProb.prob) + '">' + esc(tokenRepr(minProb.token)) + ' ' + (minProb.prob * 100).toFixed(1) + '%</span></div>';
+            statsDiv.style.display = 'grid';
+        }
+
+        // ── Start Generation ───────────────────────────────────
+        async function startGeneration() {
+            const model = modelSelect.value;
+            const prompt = promptInput.value.trim();
+            if (!model || !prompt) return;
+
+            reset();
+            setGenerating(true);
+            abortController = new AbortController();
+
+            try {
+                const response = await fetch('/api/generate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ model, prompt, top_k: 5, no_think: noThinkCb.checked }),
+                    signal: abortController.signal,
+                });
+
+                if (!response.ok) {
+                    const text = await response.text();
+                    throw new Error('Server error ' + response.status + ': ' + text);
+                }
+
+                // Read the SSE stream using ReadableStream
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    buffer += decoder.decode(value, { stream: true });
+
+                    // Split into complete lines
+                    const lines = buffer.split('\n');
+                    buffer = lines.pop(); // keep any incomplete line
+
+                    for (const line of lines) {
+                        if (!line.startsWith('data: ')) continue;
+                        try {
+                            const data = JSON.parse(line.slice(6));
+                            if (data.done) {
+                                showFinalStats();
+                                continue;
+                            }
+                            processToken(data);
+                        } catch (e) {
+                            // Skip unparseable lines
+                        }
+                    }
+                }
+
+                // Process any remaining buffer
+                if (buffer.startsWith('data: ')) {
+                    try {
+                        const data = JSON.parse(buffer.slice(6));
+                        if (data.done) showFinalStats();
+                        else processToken(data);
+                    } catch (e) {}
+                }
+
+                showFinalStats();
+
+            } catch (err) {
+                if (err.name === 'AbortError') {
+                    // User clicked stop — that's fine
+                    showFinalStats();
+                } else {
+                    showError(err.message);
+                }
+            } finally {
+                setGenerating(false);
+                abortController = null;
+            }
+        }
+
+        // ── Stop Generation ────────────────────────────────────
+        function stopGeneration() {
+            if (abortController) abortController.abort();
+        }
+
+        // ── Event Listeners ────────────────────────────────────
+        btnGenerate.addEventListener('click', startGeneration);
+        btnStop.addEventListener('click', stopGeneration);
+
+        promptInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                startGeneration();
+            }
+        });
+
+        showThinkingCb.addEventListener('change', (e) => {
+            document.getElementById('app').classList.toggle('show-thinking', e.target.checked);
+        });
+
+        // ── Initialize ─────────────────────────────────────────
+        fetchModels();
+    </script>
+</body>
+</html>

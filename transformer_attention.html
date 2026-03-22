@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Transformer: Attention to Token</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-chtml.min.js"></script>
+<style>
+  :root {
+    --bg: #0d0d0f;
+    --bg2: #141416;
+    --bg3: #1c1c1f;
+    --bg4: #242428;
+    --border: rgba(255,255,255,0.07);
+    --border2: rgba(255,255,255,0.13);
+    --text: #e8e6e0;
+    --text2: #8a8880;
+    --text3: #4a4845;
+    --accent: #c8f060;
+    --accent2: #a8d040;
+    --purple: #b8a8f8;
+    --purple-bg: rgba(184,168,248,0.1);
+    --amber: #f0c060;
+    --amber-bg: rgba(240,192,96,0.1);
+    --teal: #60d8b8;
+    --teal-bg: rgba(96,216,184,0.1);
+    --coral: #f08070;
+    --coral-bg: rgba(240,128,112,0.1);
+    --mono: 'IBM Plex Mono', monospace;
+    --serif: 'Instrument Serif', serif;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.7;
+    min-height: 100vh;
+  }
+
+  /* Grain overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='1'/%3E%3C/svg%3E");
+    opacity: 0.025;
+    pointer-events: none;
+    z-index: 1000;
+  }
+
+  /* Top header bar — matches bpe_demo style */
+  .site-header {
+    border-bottom: 1px solid var(--border);
+    padding: 24px 40px 20px;
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    position: relative;
+    z-index: 1;
+  }
+
+  .title-main {
+    font-family: var(--serif);
+    font-size: 28px;
+    color: var(--text);
+    letter-spacing: -0.01em;
+  }
+
+  .title-sub {
+    font-size: 11px;
+    color: var(--text3);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .badge {
+    margin-left: auto;
+    font-size: 10px;
+    color: var(--text3);
+    letter-spacing: 0.06em;
+    border: 1px solid var(--border);
+    padding: 3px 8px;
+    border-radius: 20px;
+  }
+
+  .page {
+    position: relative;
+    z-index: 1;
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 56px 40px 120px;
+  }
+
+  /* Step blocks */
+  .step {
+    margin-bottom: 56px;
+    opacity: 0;
+    transform: translateY(16px);
+    animation: fadeUp 0.5s ease forwards;
+  }
+
+  .step:nth-child(1) { animation-delay: 0.05s; }
+  .step:nth-child(2) { animation-delay: 0.1s; }
+  .step:nth-child(3) { animation-delay: 0.15s; }
+  .step:nth-child(4) { animation-delay: 0.2s; }
+  .step:nth-child(5) { animation-delay: 0.25s; }
+  .step:nth-child(6) { animation-delay: 0.3s; }
+  .step:nth-child(7) { animation-delay: 0.35s; }
+  .step:nth-child(8) { animation-delay: 0.4s; }
+  .step:nth-child(9) { animation-delay: 0.45s; }
+
+  @keyframes fadeUp {
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .step-header {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+
+  .step-number {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: 0.15em;
+    white-space: nowrap;
+    padding-top: 2px;
+  }
+
+  .step h2 {
+    font-family: var(--serif);
+    font-size: 1.5rem;
+    font-weight: 400;
+    color: var(--text);
+  }
+
+  .step p {
+    color: var(--text2);
+    font-size: 0.88rem;
+    line-height: 1.8;
+    margin-bottom: 12px;
+    max-width: 680px;
+  }
+
+  .formula-block {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-left: 2px solid var(--amber);
+    border-radius: 4px;
+    padding: 28px 32px;
+    margin: 20px 0;
+    overflow-x: auto;
+    position: relative;
+  }
+
+  .formula-block.blue { border-left-color: var(--purple); }
+  .formula-block.green { border-left-color: var(--teal); }
+
+  .formula-block .MathJax {
+    color: var(--text) !important;
+  }
+
+  .formula-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--text3);
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    margin-bottom: 14px;
+  }
+
+  /* Annotation table */
+  .annotations {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 20px;
+    margin-top: 16px;
+    font-family: var(--mono);
+    font-size: 0.8rem;
+  }
+
+  .ann-sym {
+    color: var(--amber);
+    white-space: nowrap;
+  }
+  .ann-sym.blue { color: var(--purple); }
+  .ann-sym.green { color: var(--teal); }
+
+  .ann-desc {
+    color: var(--text2);
+  }
+
+  /* Connector arrow between steps */
+  .connector {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: -20px 0 20px 0;
+    color: var(--text3);
+    font-family: var(--mono);
+    font-size: 0.75rem;
+  }
+
+  .connector::before {
+    content: '↓';
+    color: var(--border2);
+    font-size: 1.2rem;
+    padding-left: 8px;
+  }
+
+  /* Pipeline summary */
+  .pipeline {
+    margin-top: 72px;
+    border-top: 1px solid var(--border);
+    padding-top: 48px;
+  }
+
+  .pipeline h2 {
+    font-family: var(--serif);
+    font-size: 1.6rem;
+    font-weight: 400;
+    margin-bottom: 32px;
+  }
+
+  .pipeline-flow {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .pipe-row {
+    display: flex;
+    align-items: center;
+    gap: 0;
+  }
+
+  .pipe-box {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 10px 18px;
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    color: var(--text);
+    white-space: nowrap;
+  }
+
+  .pipe-box.highlight {
+    border-color: var(--amber);
+    color: var(--amber);
+    background: var(--amber-bg);
+  }
+
+  .pipe-box.highlight.blue {
+    border-color: var(--purple);
+    color: var(--purple);
+    background: var(--purple-bg);
+  }
+
+  .pipe-box.highlight.green {
+    border-color: var(--teal);
+    color: var(--teal);
+    background: var(--teal-bg);
+  }
+
+  .pipe-arrow {
+    width: 1px;
+    height: 24px;
+    background: var(--border2);
+    margin-left: 28px;
+  }
+
+  .pipe-note {
+    margin-left: 20px;
+    font-size: 0.78rem;
+    color: var(--text3);
+    font-family: var(--mono);
+  }
+
+  /* Divider between steps */
+  .step-divider {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 48px 0;
+  }
+
+  /* inline code */
+  code {
+    font-family: var(--mono);
+    font-size: 0.82em;
+    color: var(--amber);
+    background: var(--amber-bg);
+    padding: 1px 5px;
+    border-radius: 2px;
+  }
+
+  .repeat-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    color: var(--purple);
+    background: var(--purple-bg);
+    border: 1px solid rgba(184,168,248,0.2);
+    border-radius: 3px;
+    padding: 6px 14px;
+    margin-top: 12px;
+  }
+
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<header class="site-header">
+  <span class="title-main">From Attention to Next Token</span>
+  <span class="title-sub">Transformer architecture</span>
+  <span class="badge">Decoder-only · Forward pass</span>
+</header>
+
+<div class="page">
+
+  <!-- STEP 1: Input Embedding -->
+  <div class="step">
+    <div class="step-header">
+      <span class="step-number">01 —</span>
+      <h2>Input Embedding</h2>
+    </div>
+    <p>Each input token ID is mapped to a dense vector via a learned embedding matrix. A learned positional encoding is added to inject sequence-order information.</p>
+    <div class="formula-block blue">
+      <div class="formula-label">embedding + positional encoding</div>
+      \[ \mathbf{x}_i = \text{Embed}(\text{token}_i) + \text{PE}(i) \quad \in \mathbb{R}^{d_\text{model}} \]
+    </div>
+    <p>The input to the first transformer block is the matrix \( X \in \mathbb{R}^{n \times d_\text{model}} \) stacking all token vectors, where \(n\) is sequence length.</p>
+  </div>
+
+  <hr class="step-divider">
+
+  <!-- STEP 2: Projections -->
+  <div class="step">
+    <div class="step-header">
+      <span class="step-number">02 —</span>
+      <h2>QKV Projections</h2>
+    </div>
+    <p>For each attention head, the input matrix \(X\) is projected into three spaces via learned weight matrices.</p>
+    <div class="formula-block">
+      <div class="formula-label">per-head linear projections</div>
+      \[
+        Q = X W^Q, \quad K = X W^K, \quad V = X W^V
+      \]
+      \[
+        W^Q, W^K \in \mathbb{R}^{d_\text{model} \times d_k}, \quad W^V \in \mathbb{R}^{d_\text{model} \times d_v}
+      \]
+    </div>
+    <div class="annotations">
+      <span class="ann-sym">Q</span><span class="ann-desc">what this position is looking for</span>
+      <span class="ann-sym">K</span><span class="ann-desc">what each position advertises about itself</span>
+      <span class="ann-sym">V</span><span class="ann-desc">the information each position carries</span>
+      <span class="ann-sym">d_k</span><span class="ann-desc">dimension of key/query space; typically d_model / h</span>
+    </div>
+  </div>
+
+  <hr class="step-divider">
+
+  <!-- STEP 3: Scaled Dot-Product Attention -->
+  <div class="step">
+    <div class="step-header">
+      <span class="step-number">03 —</span>
+      <h2>Scaled Dot-Product Attention</h2>
+    </div>
+    <p>Compute compatibility scores between all query-key pairs, scale to counteract vanishing gradients in high dimensions, apply causal mask (decoder), then normalize and aggregate values.</p>
+    <div class="formula-block">
+      <div class="formula-label">self-attention</div>
+      \[
+        \text{Attention}(Q, K, V) = \text{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}} + M\right) V
+      \]
+    </div>
+    <div class="annotations">
+      <span class="ann-sym">QK^T</span><span class="ann-desc">raw compatibility score matrix, shape [n × n]</span>
+      <span class="ann-sym">√d_k</span><span class="ann-desc">scaling factor; prevents softmax saturation</span>
+      <span class="ann-sym">M</span><span class="ann-desc">causal mask: −∞ for future positions, 0 otherwise</span>
+      <span class="ann-sym">softmax</span><span class="ann-desc">row-wise; produces attention weights summing to 1</span>
+      <span class="ann-sym">× V</span><span class="ann-desc">weighted sum of values; output shape [n × d_v]</span>
+    </div>
+  </div>
+
+  <hr class="step-divider">
+
+  <!-- STEP 4: Multi-Head Attention -->
+  <div class="step">
+    <div class="step-header">
+      <span class="step-number">04 —</span>
+      <h2>Multi-Head Attention</h2>
+    </div>
+    <p>Run \(h\) independent attention heads in parallel — each with its own \(W^Q_i, W^K_i, W^V_i\) — then concatenate and project back to \(d_\text{model}\).</p>
+    <div class="formula-block">
+      <div class="formula-label">multi-head formulation</div>
+      \[
+        \text{head}_i = \text{Attention}(X W^Q_i,\; X W^K_i,\; X W^V_i)
+      \]
+      \[
+        \text{MultiHead}(X) = \text{Concat}(\text{head}_1, \ldots, \text{head}_h)\, W^O
+      \]
+      \[
+        W^O \in \mathbb{R}^{h d_v \times d_\text{model}}
+      \]
+    </div>
+    <p>Output shape: \(\mathbb{R}^{n \times d_\text{model}}\) — same as input. Each head can attend to different relational patterns simultaneously.</p>
+    <div class="repeat-note">
+      In practice, all heads are batched in parallel. Not run sequentially.
+    </div>
+  </div>
+
+  <hr class="step-divider">
+
+  <!-- STEP 5: Add & Norm -->
+  <div class="step">
+    <div class="step-header">
+      <span class="step-number">05 —</span>
+      <h2>Residual Connection + Layer Norm</h2>
+    </div>
+    <p>The attention output is added to the original input (residual / skip connection), then normalized. This is applied after both the attention sub-layer and the FFN sub-layer.</p>
+    <div class="formula-block green">
+      <div class="formula-label">add & norm</div>
+      \[
+        \mathbf{a} = \text{LayerNorm}\!\bigl(X + \text{MultiHead}(X)\bigr)
+      \]
+      \[
+        \text{LayerNorm}(\mathbf{z}) = \frac{\mathbf{z} - \mu}{\sigma} \odot \gamma + \beta
+      \]
+    </div>
+    <div class="annotations">
+      <span class="ann-sym green">X + …</span><span class="ann-desc">residual stream; preserves gradient flow through depth</span>
+      <span class="ann-sym green">μ, σ</span><span class="ann-desc">mean and std computed per token vector</span>
+      <span class="ann-sym green">γ, β</span><span class="ann-desc">learned affine scale and shift parameters</span>
+    </div>
+  </div>
+
+  <hr class="step-divider">
+
+  <!-- STEP 6: FFN -->
+  <div class="step">
+    <div class="step-header">
+      <span class="step-number">06 —</span>
+      <h2>Position-wise Feed-Forward Network</h2>
+    </div>
+    <p>A 2-layer MLP applied independently and identically to each token position. Expands to a larger intermediate dimension \(d_{ff}\) (typically \(4 \times d_\text{model}\)), then projects back.</p>
+    <div class="formula-block">
+      <div class="formula-label">FFN per token position</div>
+      \[
+        \text{FFN}(\mathbf{z}) = \max(0,\; \mathbf{z} W_1 + b_1)\, W_2 + b_2
+      \]
+      \[
+        W_1 \in \mathbb{R}^{d_\text{model} \times d_{ff}}, \quad W_2 \in \mathbb{R}^{d_{ff} \times d_\text{model}}
+      \]
+    </div>
+    <p>A second residual + layer norm follows:</p>
+    <div class="formula-block green">
+      <div class="formula-label">add & norm (post-FFN)</div>
+      \[
+        \mathbf{h} = \text{LayerNorm}\!\bigl(\mathbf{a} + \text{FFN}(\mathbf{a})\bigr)
+      \]
+    </div>
+    <p>The output \(\mathbf{h}\) is one complete transformer block. This is repeated \(N\) times (e.g., 96 in GPT-4 class models).</p>
+    <div class="repeat-note">
+      ↻ &nbsp; Steps 03 – 06 constitute one transformer block. Stack × N.
+    </div>
+  </div>
+
+  <hr class="step-divider">
+
+  <!-- STEP 7: Final Layer Norm -->
+  <div class="step">
+    <div class="step-header">
+      <span class="step-number">07 —</span>
+      <h2>Final Layer Norm</h2>
+    </div>
+    <p>After all \(N\) blocks, a final layer normalization is applied to the output of the last block. Only the vector at the last token position is needed for prediction.</p>
+    <div class="formula-block green">
+      <div class="formula-label">post-stack normalization</div>
+      \[
+        \mathbf{h}^{(N)}_\text{last} = \text{LayerNorm}\!\left(\mathbf{h}^{(N)}_{n}\right) \quad \in \mathbb{R}^{d_\text{model}}
+      \]
+    </div>
+  </div>
+
+  <hr class="step-divider">
+
+  <!-- STEP 8: Unembed -->
+  <div class="step">
+    <div class="step-header">
+      <span class="step-number">08 —</span>
+      <h2>Unembedding: Hidden → Logits</h2>
+    </div>
+    <p>The final hidden vector is projected to vocabulary size via the unembedding matrix \(W_U\). This produces one raw score (logit) per vocabulary token. In most models, \(W_U = W_E^\top\) (weight tying).</p>
+    <div class="formula-block blue">
+      <div class="formula-label">unembedding projection</div>
+      \[
+        \mathbf{l} = \mathbf{h}^{(N)}_\text{last}\, W_U \quad \in \mathbb{R}^{|\mathcal{V}|}
+      \]
+      \[
+        W_U \in \mathbb{R}^{d_\text{model} \times |\mathcal{V}|}
+      \]
+    </div>
+    <div class="annotations">
+      <span class="ann-sym blue">l_j</span><span class="ann-desc">unnormalized score for vocabulary item j</span>
+      <span class="ann-sym blue">|𝒱|</span><span class="ann-desc">vocabulary size; e.g. 50,257 for GPT-2, ~100k for GPT-4</span>
+    </div>
+  </div>
+
+  <hr class="step-divider">
+
+  <!-- STEP 9: Softmax + Sampling -->
+  <div class="step">
+    <div class="step-header">
+      <span class="step-number">09 —</span>
+      <h2>Softmax + Token Selection</h2>
+    </div>
+    <p>Logits are converted to a probability distribution. Temperature \(\tau\) scales the logits before softmax — lower \(\tau\) sharpens toward argmax; higher \(\tau\) flattens toward uniform.</p>
+    <div class="formula-block blue">
+      <div class="formula-label">temperature-scaled softmax</div>
+      \[
+        P(\text{token}_j \mid \text{context}) = \frac{\exp(l_j / \tau)}{\displaystyle\sum_{k=1}^{|\mathcal{V}|} \exp(l_k / \tau)}
+      \]
+    </div>
+    <p>Next token selection:</p>
+    <div class="formula-block blue">
+      <div class="formula-label">greedy decoding</div>
+      \[
+        \hat{t} = \arg\max_j\; P(\text{token}_j \mid \text{context})
+      \]
+    </div>
+    <div class="formula-block blue">
+      <div class="formula-label">stochastic sampling</div>
+      \[
+        \hat{t} \sim P(\cdot \mid \text{context})
+      \]
+    </div>
+    <p>The selected token ID \(\hat{t}\) is appended to the context and the entire forward pass repeats for the next position.</p>
+  </div>
+
+  <!-- Pipeline Summary -->
+  <div class="pipeline">
+    <h2>Complete Pipeline</h2>
+    <div class="pipeline-flow">
+      <div class="pipe-row"><div class="pipe-box">Token IDs</div></div>
+      <div class="pipe-arrow"></div>
+      <div class="pipe-row"><div class="pipe-box highlight blue">Embed(token) + PE(i) → X ∈ ℝⁿˣᵈ</div></div>
+      <div class="pipe-arrow"></div>
+      <div class="pipe-row"><div class="pipe-box highlight">Q=XW_Q &nbsp; K=XW_K &nbsp; V=XW_V</div><span class="pipe-note">per head</span></div>
+      <div class="pipe-arrow"></div>
+      <div class="pipe-row"><div class="pipe-box highlight">softmax(QKᵀ/√d_k + M) · V</div><span class="pipe-note">scaled dot-product attention</span></div>
+      <div class="pipe-arrow"></div>
+      <div class="pipe-row"><div class="pipe-box highlight">Concat(heads) · W_O</div><span class="pipe-note">multi-head projection</span></div>
+      <div class="pipe-arrow"></div>
+      <div class="pipe-row"><div class="pipe-box highlight green">LayerNorm(X + MultiHead)</div><span class="pipe-note">add & norm</span></div>
+      <div class="pipe-arrow"></div>
+      <div class="pipe-row"><div class="pipe-box highlight">FFN(·) = max(0, ·W₁+b₁)W₂+b₂</div><span class="pipe-note">per position</span></div>
+      <div class="pipe-arrow"></div>
+      <div class="pipe-row"><div class="pipe-box highlight green">LayerNorm(· + FFN)</div><span class="pipe-note">add & norm — repeat ×N blocks</span></div>
+      <div class="pipe-arrow"></div>
+      <div class="pipe-row"><div class="pipe-box highlight green">LayerNorm(h_last)</div><span class="pipe-note">final norm, last token only</span></div>
+      <div class="pipe-arrow"></div>
+      <div class="pipe-row"><div class="pipe-box highlight blue">h · W_U → logits ∈ ℝ^|𝒱|</div><span class="pipe-note">unembedding</span></div>
+      <div class="pipe-arrow"></div>
+      <div class="pipe-row"><div class="pipe-box highlight blue">softmax(logits / τ) → P</div><span class="pipe-note">probability distribution</span></div>
+      <div class="pipe-arrow"></div>
+      <div class="pipe-row"><div class="pipe-box highlight blue">argmax P or sample ~ P → t̂</div><span class="pipe-note">next token</span></div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

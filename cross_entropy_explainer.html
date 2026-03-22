@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cross-Entropy & Perplexity</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0d0d0f;
+    --bg2: #141416;
+    --bg3: #1c1c1f;
+    --bg4: #242428;
+    --border: rgba(255,255,255,0.07);
+    --border2: rgba(255,255,255,0.13);
+    --text: #e8e6e0;
+    --text2: #8a8880;
+    --text3: #4a4845;
+    --accent: #c8f060;
+    --accent2: #a8d040;
+    --purple: #b8a8f8;
+    --purple-bg: rgba(184,168,248,0.1);
+    --purple-border: rgba(184,168,248,0.35);
+    --amber: #f0c060;
+    --amber-bg: rgba(240,192,96,0.1);
+    --amber-border: rgba(240,192,96,0.35);
+    --teal: #60d8b8;
+    --teal-bg: rgba(96,216,184,0.1);
+    --teal-border: rgba(96,216,184,0.35);
+    --coral: #f08070;
+    --coral-bg: rgba(240,128,112,0.1);
+    --coral-border: rgba(240,128,112,0.35);
+    /* aliases matching old names used in HTML */
+    --accent-green: var(--teal);
+    --accent-green-dim: var(--teal-bg);
+    --accent-green-border: var(--teal-border);
+    --accent-red: var(--coral);
+    --accent-red-dim: var(--coral-bg);
+    --accent-red-border: var(--coral-border);
+    --accent-amber: var(--amber);
+    --accent-amber-dim: var(--amber-bg);
+    --accent-purple: var(--purple);
+    --accent-purple-dim: var(--purple-bg);
+    --accent-purple-border: var(--purple-border);
+    --mono: 'IBM Plex Mono', monospace;
+    --serif: 'Instrument Serif', serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.7;
+    min-height: 100vh;
+  }
+
+  /* Grain overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='1'/%3E%3C/svg%3E");
+    opacity: 0.025;
+    pointer-events: none;
+    z-index: 1000;
+  }
+
+  /* Top header bar */
+  .site-header {
+    border-bottom: 1px solid var(--border);
+    padding: 24px 40px 20px;
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    position: relative;
+    z-index: 1;
+  }
+
+  .title-main {
+    font-family: var(--serif);
+    font-size: 28px;
+    color: var(--text);
+    letter-spacing: -0.01em;
+  }
+
+  .title-sub {
+    font-size: 11px;
+    color: var(--text3);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .badge {
+    margin-left: auto;
+    font-size: 10px;
+    color: var(--text3);
+    letter-spacing: 0.06em;
+    border: 1px solid var(--border);
+    padding: 3px 8px;
+    border-radius: 20px;
+  }
+
+  .page {
+    position: relative;
+    z-index: 1;
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 48px 40px 80px;
+  }
+
+  /* Section */
+  .section {
+    margin-bottom: 48px;
+  }
+
+  .section-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    color: var(--text3);
+    text-transform: uppercase;
+    margin-bottom: 20px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .section-label::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+
+  .section h2 {
+    font-family: var(--serif);
+    font-size: 22px;
+    font-weight: 400;
+    margin-bottom: 16px;
+    color: var(--text);
+  }
+
+  .prose {
+    color: var(--text2);
+    font-size: 13px;
+    line-height: 1.75;
+    margin-bottom: 24px;
+  }
+
+  .prose strong {
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  /* Prompt display */
+  .prompt-box {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 20px 24px;
+    margin-bottom: 28px;
+    font-family: var(--mono);
+    font-size: 15px;
+    color: var(--text);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .prompt-box::before {
+    content: 'INPUT';
+    position: absolute;
+    top: 10px;
+    right: 16px;
+    font-size: 9px;
+    letter-spacing: 0.15em;
+    color: var(--text3);
+  }
+
+  .prompt-box .blank {
+    display: inline-block;
+    min-width: 72px;
+    border-bottom: 2px solid var(--amber);
+    color: var(--amber);
+    font-style: italic;
+    padding: 0 4px;
+    vertical-align: baseline;
+    animation: pulse 2s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.55; }
+  }
+
+  /* Cases grid */
+  .cases {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 28px;
+  }
+
+  @media (max-width: 560px) {
+    .cases { grid-template-columns: 1fr; }
+  }
+
+  .case {
+    border-radius: 6px;
+    padding: 22px;
+    border: 1px solid;
+  }
+
+  .case-good {
+    background: var(--accent-green-dim);
+    border-color: var(--accent-green-border);
+  }
+
+  .case-bad {
+    background: var(--accent-red-dim);
+    border-color: var(--accent-red-border);
+  }
+
+  .case-title {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .case-good .case-title { color: var(--accent-green); }
+  .case-bad  .case-title { color: var(--accent-red); }
+
+  .case-title .dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+
+  .case-good .dot { background: var(--accent-green); }
+  .case-bad  .dot { background: var(--accent-red); }
+
+  /* Token bars */
+  .token-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 18px; }
+
+  .token-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+
+  .token-name {
+    min-width: 80px;
+    color: var(--text2);
+    flex-shrink: 0;
+  }
+
+  .token-name.highlight { color: var(--text); font-weight: 500; }
+
+  .bar-track {
+    flex: 1;
+    height: 6px;
+    background: rgba(255,255,255,0.05);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+
+  .bar-fill {
+    height: 100%;
+    border-radius: 3px;
+    transition: width 0.6s ease;
+  }
+
+  .case-good .bar-fill.highlight { background: var(--accent-green); }
+  .case-good .bar-fill { background: rgba(255,255,255,0.15); }
+  .case-bad  .bar-fill.highlight { background: var(--accent-red); }
+  .case-bad  .bar-fill { background: rgba(255,255,255,0.15); }
+
+  .token-pct {
+    min-width: 38px;
+    text-align: right;
+    color: var(--text2);
+    font-size: 11px;
+  }
+
+  .token-pct.highlight { color: var(--text); }
+
+  .case-result {
+    border-top: 1px solid var(--border);
+    padding-top: 14px;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+
+  .case-result .eq { color: var(--text2); line-height: 1.9; }
+  .case-result .val { color: var(--text); }
+  .case-result .verdict {
+    display: inline-block;
+    margin-top: 6px;
+    font-size: 11px;
+    padding: 2px 10px;
+    border-radius: 99px;
+    letter-spacing: 0.05em;
+  }
+
+  .case-good .verdict { background: var(--accent-green-dim); color: var(--accent-green); border: 1px solid var(--accent-green-border); }
+  .case-bad  .verdict { background: var(--accent-red-dim);   color: var(--accent-red);   border: 1px solid var(--accent-red-border); }
+
+  /* Formula block */
+  .formula-card {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 28px 28px 24px;
+    margin-bottom: 28px;
+  }
+
+  .formula-main {
+    font-family: var(--mono);
+    font-size: 22px;
+    color: var(--text);
+    margin-bottom: 8px;
+    letter-spacing: 0.02em;
+  }
+
+  .formula-sub {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--text2);
+    margin-bottom: 22px;
+  }
+
+  .formula-table {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    gap: 6px 16px;
+    font-family: var(--mono);
+    font-size: 12px;
+    align-items: center;
+    border-top: 1px solid var(--border);
+    padding-top: 18px;
+  }
+
+  .ft-p    { color: var(--text); }
+  .ft-eq   { color: var(--text2); text-align: center; }
+  .ft-loss { font-weight: 500; }
+  .ft-good { color: var(--accent-green); }
+  .ft-bad  { color: var(--accent-red); }
+  .ft-tag  {
+    font-size: 10px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .ft-tag.good { background: var(--accent-green-dim); color: var(--accent-green); border: 1px solid var(--accent-green-border); }
+  .ft-tag.bad  { background: var(--accent-red-dim);   color: var(--accent-red);   border: 1px solid var(--accent-red-border); }
+
+  /* Perplexity */
+  .perp-card {
+    background: var(--accent-purple-dim);
+    border: 1px solid var(--accent-purple-border);
+    border-radius: 6px;
+    padding: 24px 28px;
+  }
+
+  .perp-card .formula-main {
+    font-size: 20px;
+    color: var(--accent-purple);
+  }
+
+  .perp-card .prose { margin-bottom: 0; }
+
+  .perp-stat {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-top: 16px;
+    background: var(--purple-bg);
+    border: 1px solid var(--purple-border);
+    border-radius: 6px;
+    padding: 8px 16px;
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--accent-purple);
+  }
+
+  .perp-stat .num {
+    font-size: 22px;
+    font-family: var(--serif);
+    font-style: italic;
+  }
+
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<header class="site-header">
+  <span class="title-main">Cross-Entropy &amp; Perplexity</span>
+  <span class="title-sub">Language model training</span>
+  <span class="badge">Loss · Training objective</span>
+</header>
+
+<div class="page">
+
+  <!-- Section 1: The Setup -->
+  <div class="section">
+    <div class="section-label">01 — the setup</div>
+    <div class="prose">
+      At each step, the model must predict the next token. It outputs a <strong>probability distribution</strong> over its entire vocabulary — 50,000+ tokens. Cross-entropy measures how well it did by looking at exactly one number: the probability it assigned to the <strong>correct</strong> token.
+    </div>
+
+    <div class="prompt-box">
+      "Epstein didn't kill <span class="blank">himself.</span>"
+    </div>
+
+    <div class="prose">
+      The correct token here is <strong>"himself"</strong>. Two very different models might assign very different probabilities to it.
+    </div>
+  </div>
+
+  <!-- Section 2: The Two Cases -->
+  <div class="section">
+    <div class="section-label">02 — two predictions</div>
+
+    <div class="cases">
+      <!-- Good -->
+      <div class="case case-good">
+        <div class="case-title"><span class="dot"></span>Case A — confident &amp; right</div>
+        <div class="token-list">
+          <div class="token-row">
+            <span class="token-name highlight">"himself"</span>
+            <div class="bar-track"><div class="bar-fill highlight" style="width:80%"></div></div>
+            <span class="token-pct highlight">80%</span>
+          </div>
+          <div class="token-row">
+            <span class="token-name">"itself"</span>
+            <div class="bar-track"><div class="bar-fill" style="width:8%"></div></div>
+            <span class="token-pct">8%</span>
+          </div>
+          <div class="token-row">
+            <span class="token-name">"Trump"</span>
+            <div class="bar-track"><div class="bar-fill" style="width:5%"></div></div>
+            <span class="token-pct">5%</span>
+          </div>
+          <div class="token-row">
+            <span class="token-name">"ninja"</span>
+            <div class="bar-track"><div class="bar-fill" style="width:0.5%"></div></div>
+            <span class="token-pct">0.1%</span>
+          </div>
+        </div>
+        <div class="case-result">
+          <div class="eq">p = <span class="val">0.80</span></div>
+          <div class="eq">L = −log(0.80) ≈ <span class="val ft-good">0.22</span></div>
+          <span class="verdict">low loss ✓</span>
+        </div>
+      </div>
+
+      <!-- Bad -->
+      <div class="case case-bad">
+        <div class="case-title"><span class="dot"></span>Case B — confident &amp; wrong</div>
+        <div class="token-list">
+          <div class="token-row">
+            <span class="token-name highlight">"banana"</span>
+            <div class="bar-track"><div class="bar-fill highlight" style="width:80%"></div></div>
+            <span class="token-pct highlight">80%</span>
+          </div>
+          <div class="token-row">
+            <span class="token-name">"walrus"</span>
+            <div class="bar-track"><div class="bar-fill" style="width:5%"></div></div>
+            <span class="token-pct">5%</span>
+          </div>
+          <div class="token-row">
+            <span class="token-name">"Thursday"</span>
+            <div class="bar-track"><div class="bar-fill" style="width:2%"></div></div>
+            <span class="token-pct">2%</span>
+          </div>
+          <div class="token-row">
+            <span class="token-name">"himself"</span>
+            <div class="bar-track"><div class="bar-fill" style="width:0.5%"></div></div>
+            <span class="token-pct">0.1%</span>
+          </div>
+        </div>
+        <div class="case-result">
+          <div class="eq">p = <span class="val">0.001</span></div>
+          <div class="eq">L = −log(0.001) ≈ <span class="val ft-bad">6.9</span></div>
+          <span class="verdict">high loss ✗</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Section 3: Formula -->
+  <div class="section">
+    <div class="section-label">03 — the formula</div>
+    <div class="formula-card">
+      <div class="formula-main">L = −log(p)</div>
+      <div class="formula-sub">where p = probability assigned to the correct token</div>
+      <div class="formula-table">
+        <span class="ft-p">p = 0.80</span>
+        <span class="ft-eq">→</span>
+        <span class="ft-loss ft-good">L ≈ 0.22</span>
+        <span class="ft-tag good">low</span>
+
+        <span class="ft-p">p = 0.001</span>
+        <span class="ft-eq">→</span>
+        <span class="ft-loss ft-bad">L ≈ 6.9</span>
+        <span class="ft-tag bad">high</span>
+      </div>
+    </div>
+    <div class="prose">
+      Higher confidence in the correct token → lower loss. That is the entire objective of training.
+    </div>
+  </div>
+
+  <!-- Section 4: Perplexity -->
+  <div class="section">
+    <div class="section-label">04 — perplexity</div>
+    <div class="perp-card">
+      <div class="formula-main">Perplexity = 2<sup style="font-size:14px">cross-entropy</sup></div>
+      <br>
+      <div class="prose">
+        It answers: <strong>how many tokens is the model effectively choosing between at random?</strong><br>
+        A perplexity of 10 means the model is, on average, as uncertain as a uniform random choice over 10 tokens. Lower is better.
+      </div>
+      <div class="perp-stat">
+        <span class="num">≈ 20</span>
+        GPT-3 perplexity on its test set
+      </div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>
